@@ -1,0 +1,74 @@
+package com.sungcheol.potpolio.auth;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+public class AuthController {
+    private final JwtDecoder googleDecoder;
+    private final JwtEncoder encoder;
+    private final AuthProperties properties;
+    private final AdminPolicy adminPolicy;
+
+    public AuthController(@Qualifier("googleTokenDecoder") JwtDecoder googleDecoder,
+                          JwtEncoder encoder, AuthProperties properties, AdminPolicy adminPolicy) {
+        this.googleDecoder = googleDecoder;
+        this.encoder = encoder;
+        this.properties = properties;
+        this.adminPolicy = adminPolicy;
+    }
+
+    @Operation(summary = "Google 로그인", description = "Google Identity Services의 credential(ID 토큰)을 검증하고 자체 accessToken을 발급합니다.")
+    @PostMapping("/auth/google")
+    public ResponseEntity<LoginResponse> login(@Valid @RequestBody GoogleLoginRequest request) {
+        Jwt google = googleDecoder.decode(request.credential());
+        String email = google.getClaimAsString("email");
+        String name = google.getClaimAsString("name");
+        User user = new User(google.getSubject(), email, name == null || name.isBlank() ? email : name, adminPolicy.role(google.getSubject()));
+        Instant now = Instant.now();
+        Instant expires = now.plus(properties.accessTokenTtl());
+        JwtClaimsSet claims = JwtClaimsSet.builder().issuer(properties.issuer()).subject(user.id())
+                .audience(List.of(TokenConfiguration.AUDIENCE)).issuedAt(now).notBefore(now).expiresAt(expires)
+                .id(UUID.randomUUID().toString()).claim("token_use", "access")
+                .claim("email", user.email()).claim("name", user.name()).build();
+        String accessToken = encoder.encode(JwtEncoderParameters.from(
+                JwsHeader.with(MacAlgorithm.HS256).type("JWT").build(), claims)).getTokenValue();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new LoginResponse(accessToken, "Bearer", expires, user));
+    }
+
+    @Operation(summary = "현재 로그인 사용자 조회", security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/auth/me")
+    public ResponseEntity<User> me(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
+                new User(jwt.getSubject(), jwt.getClaimAsString("email"), jwt.getClaimAsString("name"), adminPolicy.role(jwt.getSubject())));
+    }
+
+    @Operation(summary = "서버 상태 확인")
+    @GetMapping("/health")
+    public Map<String, String> health() { return Map.of("status", "UP"); }
+
+    public record GoogleLoginRequest(@NotBlank @Size(max = 8192) String credential) {
+        @Override public String toString() { return "GoogleLoginRequest[credential=REDACTED]"; }
+    }
+    public record User(String id, String email, String name, String role) {}
+    public record LoginResponse(String accessToken, String tokenType, Instant expiresAt, User user) {
+        @Override public String toString() { return "LoginResponse[accessToken=REDACTED]"; }
+    }
+}

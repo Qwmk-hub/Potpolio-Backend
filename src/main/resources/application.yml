@@ -1,0 +1,46 @@
+spring:
+  application:
+    name: potpolio-backend
+  config:
+    import: optional:file:.env[.properties]
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 10000
+  flyway:
+    locations: classpath:db/migration,classpath:db/postgresql
+    default-schema: portfolio
+    schemas: portfolio
+    clean-disabled: true
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+server:
+  port: ${PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+app:
+  auth:
+    admin-google-sub: ${ADMIN_GOOGLE_SUB:}
+    google-client-id: ${GOOGLE_CLIENT_ID}
+    jwt-secret: ${JWT_SECRET}
+    issuer: ${JWT_ISSUER:potpolio-api}
+    access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:15m}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  storage:
+    url: ${SUPABASE_URL}
+    secret-key: ${SUPABASE_SECRET_KEY}
+    bucket: ${SUPABASE_STORAGE_BUCKET}
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:true}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
+    persist-authorization: false
+    disable-swagger-default-url: true
