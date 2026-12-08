@@ -6,10 +6,13 @@ import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.Clock;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseCookie;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,11 +24,18 @@ public class LoginSessions {
     private final JdbcTemplate jdbc;
     private final SessionProperties properties;
     private final boolean secure;
+    private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
+    @Autowired
     public LoginSessions(JdbcTemplate jdbc, SessionProperties properties, AuthProperties auth) {
+        this(jdbc, properties, auth, Clock.systemUTC());
+    }
+
+    LoginSessions(JdbcTemplate jdbc, SessionProperties properties, AuthProperties auth, Clock clock) {
         this.jdbc = jdbc;
         this.properties = properties;
+        this.clock = clock;
         boolean localOnly = auth.allowedOrigins().stream().allMatch(origin ->
                 origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:"));
         this.secure = properties.secure() == null ? !localOnly : properties.secure();
@@ -37,13 +47,15 @@ public class LoginSessions {
     @Transactional
     public Issued create(AuthController.User user, String previousToken) {
         revoke(previousToken);
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         jdbc.update("DELETE FROM portfolio.login_sessions WHERE idle_expires_at <= ? OR absolute_expires_at <= ?",
                 Timestamp.from(now), Timestamp.from(now));
         byte[] bytes = new byte[32]; random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        // Match TIMESTAMP's microsecond precision before both persistence and the API response.
         var state = new State(UUID.randomUUID(), user.id(), user.email(), user.name(),
-                now.plus(properties.idleTimeout()), now.plus(properties.absoluteTimeout()));
+                now.plus(properties.idleTimeout()).truncatedTo(ChronoUnit.MICROS),
+                now.plus(properties.absoluteTimeout()).truncatedTo(ChronoUnit.MICROS));
         jdbc.update("INSERT INTO portfolio.login_sessions(id, token_hash, subject, email, display_name, idle_expires_at, absolute_expires_at) VALUES(?,?,?,?,?,?,?)",
                 state.id(), hash(token), state.subject(), state.email(), state.name(),
                 Timestamp.from(state.idleExpiresAt()), Timestamp.from(state.absoluteExpiresAt()));
@@ -59,11 +71,11 @@ public class LoginSessions {
                         rs.getTimestamp("idle_expires_at").toInstant(), rs.getTimestamp("absolute_expires_at").toInstant()), hash(token));
         if (rows.isEmpty()) return Optional.empty();
         State old = rows.getFirst();
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         if (!old.idleExpiresAt().isAfter(now) || !old.absoluteExpiresAt().isAfter(now)) {
             revoke(token); return Optional.empty();
         }
-        Instant idle = now.plus(properties.idleTimeout());
+        Instant idle = now.plus(properties.idleTimeout()).truncatedTo(ChronoUnit.MICROS);
         if (idle.isAfter(old.absoluteExpiresAt())) idle = old.absoluteExpiresAt();
         jdbc.update("UPDATE portfolio.login_sessions SET idle_expires_at = ? WHERE id = ?", Timestamp.from(idle), old.id());
         return Optional.of(new State(old.id(), old.subject(), old.email(), old.name(), idle, old.absoluteExpiresAt()));
@@ -73,7 +85,7 @@ public class LoginSessions {
         if (id == null || subject == null) return false;
         UUID uuid;
         try { uuid = UUID.fromString(id); } catch (IllegalArgumentException invalid) { return false; }
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         return !jdbc.queryForList("SELECT id FROM portfolio.login_sessions WHERE id = ? AND subject = ? AND idle_expires_at > ? AND absolute_expires_at > ?",
                 uuid, subject, Timestamp.from(now), Timestamp.from(now)).isEmpty();
     }
@@ -84,7 +96,7 @@ public class LoginSessions {
 
     public String cookie(String token, Instant expiry) {
         return ResponseCookie.from(COOKIE, token).httpOnly(true).secure(secure).sameSite(properties.sameSite())
-                .path("/api/auth").maxAge(Duration.ofSeconds(Math.max(0, Duration.between(Instant.now(), expiry).toSeconds()))).build().toString();
+                .path("/api/auth").maxAge(Duration.ofSeconds(Math.max(0, Duration.between(clock.instant(), expiry).toSeconds()))).build().toString();
     }
 
     public String clearCookie() { return cookie("", Instant.EPOCH); }

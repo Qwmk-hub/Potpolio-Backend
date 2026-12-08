@@ -5,6 +5,8 @@ import jakarta.servlet.http.Cookie;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SessionIntegrationTest {
     @Autowired WebApplicationContext context;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AuthProperties authProperties;
+    @Autowired SessionProperties sessionProperties;
     @MockitoBean(name = "googleTokenDecoder") JwtDecoder googleDecoder;
     MockMvc mvc;
     @BeforeEach void setup() {
@@ -69,6 +73,26 @@ class SessionIntegrationTest {
                 JsonPath.<String>read(renewed.getResponse().getContentAsString(), "$.sessionAbsoluteExpiresAt"));
         mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + access(renewed))).andExpect(status().isOk());
         mvc.perform(get("/api/auth/me").cookie(cookie)).andExpect(status().isUnauthorized());
+    }
+
+    @Test void nanosecondClockPreservesExpiryExactlyAcrossDatabaseRoundTrips() {
+        // Linux can supply nanoseconds, while PostgreSQL and H2 store microseconds.
+        // Use both rounding directions so this also reproduces reliably on macOS.
+        for (String value : List.of("2026-12-08T10:42:10.160223829Z", "2026-12-08T10:42:10.160223123Z")) {
+            Instant now = Instant.parse(value);
+            var sessions = new LoginSessions(jdbc, sessionProperties, authProperties, Clock.fixed(now, ZoneOffset.UTC));
+            var issued = sessions.create(new AuthController.User("precision-user", "test@example.com", "Test", "VISITOR"), null);
+            var stored = jdbc.queryForMap("SELECT idle_expires_at, absolute_expires_at FROM portfolio.login_sessions WHERE id = ?", issued.state().id());
+            assertEquals(issued.state().idleExpiresAt(), ((java.time.OffsetDateTime) stored.get("idle_expires_at")).toInstant());
+            assertEquals(issued.state().absoluteExpiresAt(), ((java.time.OffsetDateTime) stored.get("absolute_expires_at")).toInstant());
+
+            var later = new LoginSessions(jdbc, sessionProperties, authProperties, Clock.fixed(now.plusSeconds(60), ZoneOffset.UTC));
+            var renewed = later.renew(issued.token()).orElseThrow();
+            assertEquals(issued.state().absoluteExpiresAt(), renewed.absoluteExpiresAt());
+            var persisted = jdbc.queryForObject("SELECT idle_expires_at FROM portfolio.login_sessions WHERE id = ?", java.time.OffsetDateTime.class, renewed.id());
+            assertEquals(renewed.idleExpiresAt(), persisted.toInstant());
+            assertTrue(renewed.idleExpiresAt().isAfter(issued.state().idleExpiresAt()));
+        }
     }
 
     @Test void logoutRevokesCookieAndAlreadyIssuedAccessTokens() throws Exception {
