@@ -14,7 +14,7 @@ public class ContentExceptionHandler {
         return ResponseEntity.status(exception.status).body(Map.of("code",exception.code,"message",exception.getMessage()));
     }
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    ResponseEntity<Map<String,String>> size() { return ResponseEntity.status(413).body(Map.of("code","FILE_TOO_LARGE","message","사진은 5MB 이하로 업로드해 주세요.")); }
+    ResponseEntity<Map<String,String>> size() { return ResponseEntity.status(413).body(Map.of("code","FILE_TOO_LARGE","message","첨부 파일은 비어 있지 않은 5MB 이하 파일을 선택해 주세요.")); }
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     ResponseEntity<Map<String,String>> invalid() { return ResponseEntity.badRequest().body(Map.of("code","INVALID_REQUEST","message","요청 값을 확인해 주세요.")); }
     @ExceptionHandler(DataAccessException.class)

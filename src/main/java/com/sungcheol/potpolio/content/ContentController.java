@@ -38,15 +38,15 @@ public class ContentController {
         repository.delete(id,version); return Map.of("deleted",true);
     }
     @GetMapping("/admin/media") @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary="업로드한 사진 관리",security=@SecurityRequirement(name="bearerAuth"))
+    @Operation(summary="업로드한 사진 및 PDF 관리",security=@SecurityRequirement(name="bearerAuth"))
     public List<Media> media() { return repository.mediaList(); }
     @PostMapping(value="/admin/media",consumes="multipart/form-data") @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary="사진 업로드 (JPEG, PNG, WebP / 최대 5MB)",security=@SecurityRequirement(name="bearerAuth"))
+    @Operation(summary="사진 및 PDF 업로드 (JPEG, PNG, WebP, PDF / 최대 5MB)",security=@SecurityRequirement(name="bearerAuth"))
     public Media upload(@RequestPart("file") MultipartFile file) throws IOException {
-        if(file.isEmpty() || file.getSize()>StorageService.MAX_BYTES) throw ContentException.invalid("사진은 5MB 이하로 업로드해 주세요.");
+        if(file.isEmpty() || file.getSize()>StorageService.MAX_BYTES) throw ContentException.invalid("첨부 파일은 비어 있지 않은 5MB 이하 파일을 선택해 주세요.");
         return repository.addMedia(file.getOriginalFilename(),file.getBytes());
     }
     @DeleteMapping("/admin/media/{id}") @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary="사용하지 않는 사진 삭제",security=@SecurityRequirement(name="bearerAuth"))
+    @Operation(summary="사용하지 않는 파일 삭제",security=@SecurityRequirement(name="bearerAuth"))
     public Map<String,Boolean> deleteMedia(@PathVariable UUID id) { repository.deleteMedia(id); return Map.of("deleted",true); }
 }

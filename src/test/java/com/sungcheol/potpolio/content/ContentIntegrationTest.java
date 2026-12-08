@@ -94,4 +94,34 @@ class ContentIntegrationTest {
         mvc.perform(get("/api/auth/me").header("Authorization",admin())).andExpect(status().isOk()).andExpect(jsonPath("$.role").value("ADMIN"));
         mvc.perform(get("/api/auth/me").header("Authorization","Bearer "+token("visitor"))).andExpect(status().isOk()).andExpect(jsonPath("$.role").value("VISITOR"));
     }
+
+    @Test void pdfCanBeAttachedToAwardsAndProjectsAndRemovedAfterDetaching() throws Exception {
+        when(storage.detectType(any())).thenReturn("application/pdf");
+        when(storage.publicUrl(anyString())).thenAnswer(call -> "https://example.com/"+call.getArgument(0));
+        String uploaded = mvc.perform(multipart("/api/admin/media")
+                .file(new MockMultipartFile("file", "certificate.pdf", "application/octet-stream", new byte[]{1,2,3}))
+                .header("Authorization", admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.contentType").value("application/pdf"))
+                .andExpect(jsonPath("$.url").value(org.hamcrest.Matchers.endsWith(".pdf")))
+                .andReturn().getResponse().getContentAsString();
+        String mediaId = JsonPath.read(uploaded, "$.id");
+        verify(storage).upload(endsWith(".pdf"), any(byte[].class), eq("application/pdf"));
+        var postIds = new java.util.ArrayList<String>();
+        for (String section : List.of("awards", "projects")) {
+            String body = BODY.replace("\"video\"", "\"" + section + "\"")
+                    .replace("\"imageIds\":[]", "\"imageIds\":[\"" + mediaId + "\"]");
+            String created = mvc.perform(post("/api/admin/posts").header("Authorization", admin())
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated())
+                    .andReturn().getResponse().getContentAsString();
+            String id = JsonPath.read(created, "$.id"); postIds.add(id);
+            mvc.perform(get("/api/posts/" + id)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.images[0].contentType").value("application/pdf"))
+                    .andExpect(jsonPath("$.images[0].name").value("certificate.pdf"));
+        }
+        mvc.perform(delete("/api/admin/media/" + mediaId).header("Authorization", admin())).andExpect(status().isBadRequest());
+        for (String id : postIds) mvc.perform(delete("/api/admin/posts/" + id + "?version=0")
+                .header("Authorization", admin())).andExpect(status().isOk());
+        mvc.perform(delete("/api/admin/media/" + mediaId).header("Authorization", admin())).andExpect(status().isOk());
+        verify(storage).delete(endsWith(".pdf"));
+    }
 }

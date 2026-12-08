@@ -84,12 +84,12 @@ public class ContentRepository {
                 if (!web && !contact) throw ContentException.invalid("링크는 http, https, mailto, tel 주소만 입력할 수 있습니다.");
             } catch (IllegalArgumentException exception) { throw ContentException.invalid("링크 주소를 확인해 주세요."); }
         }
-        if(input.imageIds().stream().distinct().count()!=input.imageIds().size()) throw ContentException.invalid("같은 사진을 중복 첨부할 수 없습니다.");
+        if(input.imageIds().stream().distinct().count()!=input.imageIds().size()) throw ContentException.invalid("같은 파일을 중복 첨부할 수 없습니다.");
     }
     private void saveAssociations(UUID id, PostInput input) {
         // Lock media in a consistent order so a concurrent deletion cannot detach a save.
         for(UUID imageId : input.imageIds().stream().sorted().toList()) {
-            if(jdbc.queryForList("SELECT id FROM portfolio.media WHERE id=? FOR UPDATE",UUID.class,imageId).isEmpty()) throw ContentException.invalid("첨부할 사진을 찾을 수 없습니다.");
+            if(jdbc.queryForList("SELECT id FROM portfolio.media WHERE id=? FOR UPDATE",UUID.class,imageId).isEmpty()) throw ContentException.invalid("첨부할 파일을 찾을 수 없습니다.");
         }
         for(int i=0;i<input.links().size();i++) {
             Link link=input.links().get(i);
@@ -105,9 +105,9 @@ public class ContentRepository {
     }
     public Media addMedia(String name, byte[] bytes) {
         String type=storage.detectType(bytes);
-        String extension=switch(type){case "image/jpeg"->"jpg";case "image/png"->"png";default->"webp";};
+        String extension=switch(type){case "image/jpeg"->"jpg";case "image/png"->"png";case "image/webp"->"webp";case "application/pdf"->"pdf";default->throw ContentException.invalid("지원하지 않는 파일 형식입니다.");};
         UUID id=UUID.randomUUID(); String path="posts/"+id+"."+extension;
-        String safeName=(name==null?"사진":name).replaceAll("[\\p{Cntrl}]", "");
+        String safeName=(name==null?"첨부 파일":name).replaceAll("[\\p{Cntrl}]", "");
         if(safeName.length()>200) safeName=safeName.substring(safeName.length()-200);
         storage.upload(path,bytes,type);
         try {
@@ -122,7 +122,7 @@ public class ContentRepository {
     public void deleteMedia(UUID id) {
         List<String> paths=jdbc.queryForList("SELECT path FROM portfolio.media WHERE id=? FOR UPDATE",String.class,id);
         if(paths.isEmpty()) throw ContentException.missing();
-        if(jdbc.queryForObject("SELECT count(*) FROM portfolio.post_images WHERE media_id=?",Long.class,id)>0) throw ContentException.invalid("글에서 사용 중인 사진입니다. 먼저 글을 수정해 첨부를 해제해 주세요.");
+        if(jdbc.queryForObject("SELECT count(*) FROM portfolio.post_images WHERE media_id=?",Long.class,id)>0) throw ContentException.invalid("글에서 사용 중인 파일입니다. 먼저 글을 수정해 첨부를 해제해 주세요.");
         storage.delete(paths.getFirst());
         jdbc.update("DELETE FROM portfolio.media WHERE id=?",id);
     }
