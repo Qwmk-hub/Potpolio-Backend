@@ -24,6 +24,7 @@ public class LoginSessions {
     private final JdbcTemplate jdbc;
     private final SessionProperties properties;
     private final boolean secure;
+    private final String sameSite;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
@@ -39,6 +40,9 @@ public class LoginSessions {
         boolean localOnly = auth.allowedOrigins().stream().allMatch(origin ->
                 origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:"));
         this.secure = properties.secure() == null ? !localOnly : properties.secure();
+        // GitHub Pages/custom frontend domains and Railway are different sites.
+        // Local HTTP still requires Lax; production uses a secure partitioned cookie.
+        this.sameSite = properties.sameSite().equals("Auto") ? (secure ? "None" : "Lax") : properties.sameSite();
         if ((!localOnly || properties.sameSite().equals("None")) && !secure) {
             throw new IllegalArgumentException("Production and SameSite=None session cookies require Secure");
         }
@@ -95,7 +99,8 @@ public class LoginSessions {
     }
 
     public String cookie(String token, Instant expiry) {
-        return ResponseCookie.from(COOKIE, token).httpOnly(true).secure(secure).sameSite(properties.sameSite())
+        return ResponseCookie.from(COOKIE, token).httpOnly(true).secure(secure).sameSite(sameSite)
+                .partitioned(sameSite.equals("None"))
                 .path("/api/auth").maxAge(Duration.ofSeconds(Math.max(0, Duration.between(clock.instant(), expiry).toSeconds()))).build().toString();
     }
 

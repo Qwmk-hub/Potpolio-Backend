@@ -28,6 +28,7 @@ class ContentIntegrationTest {
     @Autowired JwtEncoder encoder;
     @Autowired com.sungcheol.potpolio.auth.LoginSessions sessions;
     @MockitoBean StorageService storage;
+    @MockitoBean PdfCompressionService pdfCompression;
     MockMvc mvc;
     static final String ADMIN="123456789012345678901";
     static final String BODY="""
@@ -82,6 +83,8 @@ class ContentIntegrationTest {
         String json=mvc.perform(multipart("/api/admin/media").file(new MockMultipartFile("file","a.png","image/png",new byte[]{1,2,3})).header("Authorization",admin()))
           .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String imageId=JsonPath.read(json,"$.id");
+        verifyNoInteractions(pdfCompression);
+        verify(storage).upload(endsWith(".png"), eq(new byte[]{1,2,3}), eq("image/png"));
         String postJson=mvc.perform(post("/api/admin/posts").header("Authorization",admin()).contentType(MediaType.APPLICATION_JSON)
           .content(BODY.replace("\"imageIds\":[]","\"imageIds\":[\""+imageId+"\"]"))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         mvc.perform(delete("/api/admin/media/"+imageId).header("Authorization",admin())).andExpect(status().isBadRequest());
@@ -97,15 +100,21 @@ class ContentIntegrationTest {
 
     @Test void pdfCanBeAttachedToAwardsAndProjectsAndRemovedAfterDetaching() throws Exception {
         when(storage.detectType(any())).thenReturn("application/pdf");
+        byte[] compressed = new byte[]{4,5};
+        when(pdfCompression.compress(any())).thenReturn(compressed);
         when(storage.publicUrl(anyString())).thenAnswer(call -> "https://example.com/"+call.getArgument(0));
         String uploaded = mvc.perform(multipart("/api/admin/media")
                 .file(new MockMultipartFile("file", "certificate.pdf", "application/octet-stream", new byte[]{1,2,3}))
                 .header("Authorization", admin())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.contentType").value("application/pdf"))
+                .andExpect(jsonPath("$.size").value(compressed.length))
                 .andExpect(jsonPath("$.url").value(org.hamcrest.Matchers.endsWith(".pdf")))
                 .andReturn().getResponse().getContentAsString();
         String mediaId = JsonPath.read(uploaded, "$.id");
-        verify(storage).upload(endsWith(".pdf"), any(byte[].class), eq("application/pdf"));
+        verify(pdfCompression).compress(new byte[]{1,2,3});
+        verify(storage).upload(endsWith(".pdf"), eq(compressed), eq("application/pdf"));
+        mvc.perform(get("/api/admin/media").header("Authorization", admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + mediaId + "')].size").value(org.hamcrest.Matchers.contains(compressed.length)));
         var postIds = new java.util.ArrayList<String>();
         for (String section : List.of("awards", "projects")) {
             String body = BODY.replace("\"video\"", "\"" + section + "\"")

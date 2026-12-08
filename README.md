@@ -13,6 +13,8 @@ openssl rand -base64 32
 
 Maven은 Wrapper가 내려받습니다. Java 21 이상이 필요합니다. macOS 기본 Java가 오래된 경우 `export JAVA_HOME=$(/usr/libexec/java_home -v 21)`을 먼저 실행하세요. 프로젝트 루트의 `.env`를 자동으로 읽습니다. 값에 따옴표나 `export`를 쓰지 마세요. Railway 서비스 환경변수가 우선합니다.
 
+PDF 압축에는 Ghostscript가 필요합니다. macOS는 `brew install ghostscript`로 설치하고 `gs --version`으로 확인합니다. PATH에 없는 경우 `PDF_GHOSTSCRIPT_COMMAND` 환경변수에 실행 파일의 절대 경로를 지정할 수 있습니다. Railway Docker 이미지에는 자동으로 설치됩니다.
+
 | 환경변수 | 설명 |
 | --- | --- |
 | `GOOGLE_CLIENT_ID` | Google 웹 애플리케이션 Client ID. 프론트와 동일 |
@@ -21,7 +23,7 @@ Maven은 Wrapper가 내려받습니다. Java 21 이상이 필요합니다. macOS
 | `JWT_ACCESS_TOKEN_TTL` | 기본 `15m`, 허용 `1m`~`1h` |
 | `SESSION_IDLE_TIMEOUT` | 활동 없이 유지되는 시간. 기본 `30m` |
 | `SESSION_ABSOLUTE_TIMEOUT` | 최초 로그인부터 최대 유지 시간. 기본 `12h` |
-| `SESSION_COOKIE_SAME_SITE` | 기본 `Lax`. 서로 다른 사이트의 HTTPS 프론트/API는 `None` |
+| `SESSION_COOKIE_SAME_SITE` | 기본 `Auto`. 로컬 HTTP는 `Lax`, 프로덕션은 `None`과 `Secure`, `Partitioned` |
 | `CORS_ALLOWED_ORIGINS` | 쉼표로 구분한 프론트 원본. 경로·끝 슬래시 제외. 기본 `http://localhost:5173` |
 | `PORT` | 기본 `8080`. Railway가 자동 주입 |
 
@@ -79,7 +81,9 @@ Google Identity Services 팝업에서 ID 토큰을 받아 서버로 전달하는
 - 프론트는 활동 중 최대 1분 간격으로 `POST /api/auth/refresh`를 호출하고 새로고침 시에도 쿠키로 복원합니다. 보이지만 활동 없는 탭이나 숨겨진 탭은 자동 연장하지 않습니다. 액세스 JWT는 메모리에만 둡니다.
 - 쿠키를 발급·소비하는 `/api/auth/google`, `/api/auth/refresh`, `/api/auth/logout`의 POST는 허용 목록의 `Origin`과 `X-Session-Request: true` 헤더가 모두 있어야 합니다. 일반 폼 제출이나 외부 출처는 거부합니다. CORS는 명시된 원본에만 credentials와 이 헤더를 허용합니다.
 - `POST /api/auth/logout`은 서버 세션을 삭제하고 쿠키를 만료시킵니다. 이미 발급한 해당 세션의 JWT도 즉시 거부됩니다. 만료된 세션 행은 다음 로그인 때 정리합니다.
-- 로컬 `localhost` 프론트/API는 기본 `SameSite=Lax`, Secure=false입니다. 프로덕션 원본이 하나라도 있으면 Secure=true를 사용합니다. HTTPS라도 프론트/API가 다른 사이트이면 `SESSION_COOKIE_SAME_SITE=None`이 필요합니다. 브라우저의 서드파티 쿠키 차단을 피하려면 `sungcheol.com`/`api.sungcheol.com`처럼 같은 사이트의 도메인과 Lax를 사용하세요. 로컬도 `localhost`와 `127.0.0.1`을 섞지 마세요.
+- `SESSION_COOKIE_SAME_SITE=Auto`가 기본입니다. 허용 원본이 로컬 HTTP뿐이면 `Lax`와 Secure=false, 프로덕션 원본이 하나라도 있으면 `None`과 Secure=true를 사용합니다. `None` 쿠키에는 `Partitioned`도 설정해 최상위 사이트별로 쿠키를 보관합니다. 쿠키 삭제 시에도 같은 속성을 사용합니다. [MDN 쿠키 속성](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+- `sungcheol.com` → Railway처럼 서로 다른 사이트의 fetch 요청에 `Lax`를 쓰면 로그인 갱신과 새로고침 복원에 쿠키가 전달되지 않습니다. Railway Variables에 명시적인 `Lax`가 남아 있으면 새 백엔드 배포 후 `Auto`로 바꾸세요. 같은 사이트로만 운영할 때는 명시적으로 `Lax`를 선택할 수 있습니다. 로컬도 `localhost`와 `127.0.0.1`을 섞지 마세요.
+- 갱신 요청에 쿠키가 없으면 `SESSION_COOKIE_MISSING`, 전달된 세션이 만료·폐기됐으면 `SESSION_EXPIRED`를 반환합니다. 쿠키가 없는 요청은 삭제용 Set-Cookie를 보내지 않습니다. 프론트는 누락과 만료를 구분해 유효한 메모리 토큰을 불필요하게 폐기하지 않습니다.
 - 세션 API를 curl 등으로 확인할 때도 `Origin`과 `X-Session-Request` 헤더를 보내야 합니다. Swagger에서 쿠키 기반 로그인/갱신을 실행하려면 Swagger 원본도 허용 목록에 있어야 하며 이 헤더가 필요합니다. 일반 Bearer API의 Authorize 사용법은 같습니다.
 - 프론트와 백엔드를 함께 업데이트하세요. V4는 세션 테이블, PostgreSQL용 V5는 RLS와 접근 제한을 추가합니다. 기존 세션 ID 없는 JWT는 거부되므로 업데이트 후 한 번 다시 로그인합니다. 실제 DB 마이그레이션은 백엔드를 시작할 때 실행됩니다.
 
@@ -130,6 +134,9 @@ Google Identity Services 팝업에서 ID 토큰을 받아 서버로 전달하는
 - 동영상과 앨범의 초기 글은 없습니다. 동영상은 관련 링크를 넣은 글을 작성하며, 사진은 첨부합니다. 동영상 파일 업로드는 지원하지 않습니다.
 - 첨부 파일은 JPEG/PNG/WebP 사진과 PDF를 지원합니다. 파일당 최대 5MB, 글당 합계 20개이며 수상경력·프로젝트를 포함한 모든 분류에서 첨부할 수 있습니다. PDF는 PDFBox로 실제 문서 구조와 페이지 유무를 확인하고, 암호화된 문서는 거부합니다. 저장 시 `application/pdf`와 `.pdf` 확장자를 사용합니다.
 - 글 삭제는 첨부 원본을 지우지 않습니다. 파일 보관함에서 사용하지 않는 사진·PDF를 별도로 삭제할 수 있습니다. 메인 캐러셀의 기존 `main/` 파일은 관리 대상에서 제외됩니다.
+- 새 PDF는 검증 후 Ghostscript `pdfwrite`의 `/ebook` 설정으로 압축하고 Supabase에 저장합니다. 스캔·이미지는 해상도가 낮아질 수 있으며, 텍스트 위주 문서는 용량이 거의 줄지 않을 수 있습니다. 압축 결과가 더 작고 유효하며 페이지 수가 같을 때만 사용하고 DB/API의 파일 크기도 저장된 바이트 기준입니다. [Ghostscript 압축 설정](https://ghostscript.readthedocs.io/en/latest/VectorDevices.html#controls-and-features-specific-to-postscript-and-pdf-input).
+- 전자서명·입력 양식이 있는 PDF는 원본을 보존합니다. 압축 실패·20초 초과·압축 작업 중복 시에도 원본을 저장합니다. 서버당 압축 프로세스는 하나만 실행하며 임시 파일은 종료 시 삭제합니다. 원본 업로드 한도는 계속 5MB이고 기존 업로드 파일은 변경하지 않습니다.
+- 압축 분기와 오류·시간 초과·임시 파일 정리는 일반 테스트에서 검증합니다. Ghostscript가 설치된 환경에서는 `PDF_TEST_GHOSTSCRIPT=$(command -v gs) ./mvnw verify`로 실제 이미지 PDF의 압축률·텍스트·페이지 보존 테스트도 실행합니다.
 - 기존 API와 DB 연결을 유지하기 위해 `images`/`imageIds` 필드에 사진과 PDF를 함께 담습니다. `contentType`으로 구분하며 PDF는 목록·상세에서 열기/다운로드 링크로 표시합니다. PDF 지원 자체에는 별도 DB 마이그레이션이 없습니다.
 - Supabase 버킷의 허용 MIME 유형을 제한했다면 `application/pdf`도 포함하세요. 실제 버킷 이름은 `portpolio-images`이며 `portfolio-images`와 다릅니다. 다운로드 링크는 Supabase의 `?download=파일명` 형식을 사용합니다. [Supabase 다운로드 문서](https://supabase.com/docs/guides/storage/serving/downloads).
 

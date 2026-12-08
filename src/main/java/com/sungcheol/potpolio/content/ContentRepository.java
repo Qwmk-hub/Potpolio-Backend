@@ -18,7 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class ContentRepository {
     private final JdbcTemplate jdbc;
     private final StorageService storage;
-    public ContentRepository(JdbcTemplate jdbc, StorageService storage) { this.jdbc = jdbc; this.storage = storage; }
+    private final PdfCompressionService pdfCompression;
+    public ContentRepository(JdbcTemplate jdbc, StorageService storage, PdfCompressionService pdfCompression) {
+        this.jdbc = jdbc; this.storage = storage; this.pdfCompression = pdfCompression;
+    }
 
     @Transactional(readOnly=true)
     public List<Post> list() {
@@ -105,6 +108,7 @@ public class ContentRepository {
     }
     public Media addMedia(String name, byte[] bytes) {
         String type=storage.detectType(bytes);
+        if (type.equals("application/pdf")) bytes = pdfCompression.compress(bytes);
         String extension=switch(type){case "image/jpeg"->"jpg";case "image/png"->"png";case "image/webp"->"webp";case "application/pdf"->"pdf";default->throw ContentException.invalid("지원하지 않는 파일 형식입니다.");};
         UUID id=UUID.randomUUID(); String path="posts/"+id+"."+extension;
         String safeName=(name==null?"첨부 파일":name).replaceAll("[\\p{Cntrl}]", "");

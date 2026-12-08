@@ -125,7 +125,9 @@ class SessionIntegrationTest {
     }
 
     @Test void missingForgedCookiesAndCrossSiteRequestsAreRejected() throws Exception {
-        mvc.perform(sessionPost("/api/auth/refresh")).andExpect(status().isUnauthorized());
+        mvc.perform(sessionPost("/api/auth/refresh")).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("SESSION_COOKIE_MISSING"))
+                .andExpect(header().doesNotExist("Set-Cookie"));
         mvc.perform(sessionPost("/api/auth/refresh").cookie(new Cookie(LoginSessions.COOKIE, "x".repeat(43)))).andExpect(status().isUnauthorized());
         for (String path : List.of("/api/auth/google", "/api/auth/refresh", "/api/auth/logout")) {
             mvc.perform(post(path).header("Origin", "https://evil.example").header("X-Session-Request", "true")).andExpect(status().isForbidden());
@@ -140,8 +142,24 @@ class SessionIntegrationTest {
         String cookie = new LoginSessions(jdbc, properties, auth).cookie("test", Instant.now().plusSeconds(1800));
         assertTrue(cookie.contains("Secure")); assertTrue(cookie.contains("HttpOnly"));
         assertTrue(cookie.contains("SameSite=None")); assertFalse(cookie.contains("Domain="));
+        assertTrue(cookie.contains("Partitioned"));
         assertThrows(IllegalArgumentException.class, () -> new LoginSessions(jdbc,
                 new SessionProperties(Duration.ofMinutes(30), Duration.ofHours(12), "None", false), auth));
+    }
+
+    @Test void defaultCookiePolicySupportsSeparateProductionSitesAndLocalHttp() {
+        var properties = new SessionProperties(Duration.ofMinutes(30), Duration.ofHours(12), "Auto", null);
+        var production = new AuthProperties("test.apps.googleusercontent.com", "unused", "test", Duration.ofMinutes(15), List.of("https://sungcheol.com"));
+        var productionSessions = new LoginSessions(jdbc, properties, production);
+        for (String cookie : List.of(productionSessions.cookie("test", Instant.now().plusSeconds(1800)), productionSessions.clearCookie())) {
+            assertTrue(cookie.contains("SameSite=None")); assertTrue(cookie.contains("Secure"));
+            assertTrue(cookie.contains("HttpOnly")); assertTrue(cookie.contains("Partitioned"));
+            assertFalse(cookie.contains("Domain="));
+        }
+        var local = new AuthProperties("test.apps.googleusercontent.com", "unused", "test", Duration.ofMinutes(15), List.of("http://localhost:5173"));
+        String localCookie = new LoginSessions(jdbc, properties, local).cookie("test", Instant.now().plusSeconds(1800));
+        assertTrue(localCookie.contains("SameSite=Lax")); assertFalse(localCookie.contains("Secure"));
+        assertFalse(localCookie.contains("Partitioned"));
     }
 
     @Test void allowsCredentialedSessionPreflightOnlyFromConfiguredOrigin() throws Exception {

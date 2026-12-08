@@ -7,7 +7,8 @@ RUN mvn -B -ntp verify
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-RUN addgroup -S app && adduser -S app -G app
+RUN apk add --no-cache ghostscript && gs --version \
+    && addgroup -S app && adduser -S app -G app
 COPY --from=build --chown=app:app /app/target/potpolio-backend-0.1.0.jar app.jar
 USER app
 EXPOSE 8080

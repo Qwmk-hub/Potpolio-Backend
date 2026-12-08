@@ -50,6 +50,10 @@ public class AuthController {
 
     @PostMapping("/auth/refresh")
     public ResponseEntity<?> refresh(@CookieValue(name = LoginSessions.COOKIE, required = false) String token) {
+        if (token == null || token.isBlank()) {
+            return ResponseEntity.status(401).cacheControl(CacheControl.noStore())
+                    .body(Map.of("code", "SESSION_COOKIE_MISSING", "message", "Session cookie was not received"));
+        }
         var state = sessions.renew(token);
         if (state.isEmpty()) return ResponseEntity.status(401).cacheControl(CacheControl.noStore())
                 .header("Set-Cookie", sessions.clearCookie()).body(Map.of("code", "SESSION_EXPIRED", "message", "Session expired"));
