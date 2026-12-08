@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ContentIntegrationTest {
     @Autowired WebApplicationContext context;
     @Autowired JwtEncoder encoder;
+    @Autowired com.sungcheol.potpolio.auth.LoginSessions sessions;
     @MockitoBean StorageService storage;
     MockMvc mvc;
     static final String ADMIN="123456789012345678901";
@@ -35,10 +36,11 @@ class ContentIntegrationTest {
       """;
     @BeforeEach void setup() { mvc=MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build(); }
     String token(String subject) {
+        var issued = sessions.create(new com.sungcheol.potpolio.auth.AuthController.User(subject, "test@example.com", "Test", "VISITOR"), null);
         return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(),
             JwtClaimsSet.builder().issuer("potpolio-test").subject(subject).audience(List.of("potpolio-api"))
               .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(120)).claim("token_use","access")
-              .claim("role","ADMIN").build())).getTokenValue();
+              .claim("role","ADMIN").claim("sid", issued.state().id().toString()).build())).getTokenValue();
     }
     String admin() { return "Bearer "+token(ADMIN); }
     @Test void seededContentIsPublicAndMediaSectionsAreEmpty() throws Exception {

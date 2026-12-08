@@ -26,6 +26,10 @@ server:
     include-message: never
     include-stacktrace: never
 app:
+  session:
+    idle-timeout: ${SESSION_IDLE_TIMEOUT:30m}
+    absolute-timeout: ${SESSION_ABSOLUTE_TIMEOUT:12h}
+    same-site: ${SESSION_COOKIE_SAME_SITE:Lax}
   auth:
     admin-google-sub: ${ADMIN_GOOGLE_SUB:}
     google-client-id: ${GOOGLE_CLIENT_ID}

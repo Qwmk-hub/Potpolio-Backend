@@ -19,6 +19,9 @@ Maven은 Wrapper가 내려받습니다. Java 21 이상이 필요합니다. macOS
 | `JWT_SECRET` | `openssl rand -base64 32`로 생성한 비밀키. 최소 32바이트의 Base64 값. 필수 |
 | `JWT_ISSUER` | 자체 JWT 발급자. 기본 `potpolio-api` |
 | `JWT_ACCESS_TOKEN_TTL` | 기본 `15m`, 허용 `1m`~`1h` |
+| `SESSION_IDLE_TIMEOUT` | 활동 없이 유지되는 시간. 기본 `30m` |
+| `SESSION_ABSOLUTE_TIMEOUT` | 최초 로그인부터 최대 유지 시간. 기본 `12h` |
+| `SESSION_COOKIE_SAME_SITE` | 기본 `Lax`. 서로 다른 사이트의 HTTPS 프론트/API는 `None` |
 | `CORS_ALLOWED_ORIGINS` | 쉼표로 구분한 프론트 원본. 경로·끝 슬래시 제외. 기본 `http://localhost:5173` |
 | `PORT` | 기본 `8080`. Railway가 자동 주입 |
 
@@ -42,6 +45,8 @@ Google Identity Services 팝업에서 ID 토큰을 받아 서버로 전달하는
 | --- | --- | --- | --- |
 | GET | `/api/health` | 공개 | Railway 상태 확인 |
 | POST | `/api/auth/google` | 공개 | Google ID 토큰 검증 후 JWT 발급 |
+| POST | `/api/auth/refresh` | HttpOnly 세션 쿠키 + Origin/헤더 검증 | 세션 갱신·JWT 재발급 |
+| POST | `/api/auth/logout` | Origin/헤더 검증 | 세션·쿠키 폐기 |
 | GET | `/api/auth/me` | 자체 Bearer JWT | 현재 사용자 조회 |
 
 로그인 요청:
@@ -68,11 +73,15 @@ Google Identity Services 팝업에서 ID 토큰을 받아 서버로 전달하는
 - Google 공개 JWKS로 RS256 서명을 확인하며 Nimbus가 키 회전을 처리합니다. 발급자(`accounts.google.com` 또는 `https://accounts.google.com`), Client ID 수신 대상, `azp`, 만료, 발급 시간, 이메일 인증 상태, `sub`를 검증합니다.
 - 이메일 대신 Google `sub`를 사용자 ID로 사용합니다. 로그인은 관리자 권한을 부여하지 않습니다.
 - 자체 JWT는 별도 비밀키로 서명하며 발급자, 대상, 용도(`access`), 만료, 서명을 검증합니다. Google 토큰 검증기와 분리했습니다.
-- Spring Security는 stateless이며 폼 로그인·HTTP Basic은 비활성화합니다. 로그인·상태·글 조회 API와 Swagger 문서 조회 경로를 제외한 모든 경로는 인증이 필요합니다.
-- 쿠키/세션 인증 없이 명시적인 Bearer 헤더만 받으므로 CSRF를 비활성화했습니다. 나중에 인증 쿠키를 추가하면 CSRF 방어도 함께 추가해야 합니다.
-- CORS는 지정된 원본만 허용하고 credentials는 허용하지 않습니다.
-- 프론트는 JWT를 메모리에 보관합니다. 새로고침 또는 기본 15분 만료 후 재로그인이 필요합니다. refresh token과 회원 DB 영속화는 현재 포함하지 않습니다.
-- 로그아웃은 클라이언트 메모리에서 JWT를 지웁니다. 개별 토큰 즉시 폐기는 없으며 발급된 JWT는 만료까지 유효합니다. 비밀키 교체는 기존 토큰 전체를 무효화합니다.
+- 일반 API는 Bearer JWT를 사용합니다. Spring Security의 HTTP 세션·폼 로그인·HTTP Basic은 비활성화합니다.
+- Google 로그인 시 256비트 무작위 세션 토큰을 HttpOnly·host-only 쿠키(`Path=/api/auth`)로 발급합니다. DB에는 원문 대신 SHA-256 해시와 사용자·만료 정보만 저장합니다. 이 쿠키는 유효기간 안에서 재사용하고, 새 Google 로그인 시 이전 쿠키의 세션을 교체합니다.
+- 액세스 JWT는 기본 15분, 비활동 만료는 30분, 절대 만료는 로그인 후 12시간입니다. 갱신은 비활동 만료만 연장하며 절대 만료를 넘지 않습니다. JWT에 세션 ID를 넣고 모든 인증 요청에서 서버 세션의 만료·폐기를 확인합니다.
+- 프론트는 활동 중 최대 1분 간격으로 `POST /api/auth/refresh`를 호출하고 새로고침 시에도 쿠키로 복원합니다. 보이지만 활동 없는 탭이나 숨겨진 탭은 자동 연장하지 않습니다. 액세스 JWT는 메모리에만 둡니다.
+- 쿠키를 발급·소비하는 `/api/auth/google`, `/api/auth/refresh`, `/api/auth/logout`의 POST는 허용 목록의 `Origin`과 `X-Session-Request: true` 헤더가 모두 있어야 합니다. 일반 폼 제출이나 외부 출처는 거부합니다. CORS는 명시된 원본에만 credentials와 이 헤더를 허용합니다.
+- `POST /api/auth/logout`은 서버 세션을 삭제하고 쿠키를 만료시킵니다. 이미 발급한 해당 세션의 JWT도 즉시 거부됩니다. 만료된 세션 행은 다음 로그인 때 정리합니다.
+- 로컬 `localhost` 프론트/API는 기본 `SameSite=Lax`, Secure=false입니다. 프로덕션 원본이 하나라도 있으면 Secure=true를 사용합니다. HTTPS라도 프론트/API가 다른 사이트이면 `SESSION_COOKIE_SAME_SITE=None`이 필요합니다. 브라우저의 서드파티 쿠키 차단을 피하려면 `sungcheol.com`/`api.sungcheol.com`처럼 같은 사이트의 도메인과 Lax를 사용하세요. 로컬도 `localhost`와 `127.0.0.1`을 섞지 마세요.
+- 세션 API를 curl 등으로 확인할 때도 `Origin`과 `X-Session-Request` 헤더를 보내야 합니다. Swagger에서 쿠키 기반 로그인/갱신을 실행하려면 Swagger 원본도 허용 목록에 있어야 하며 이 헤더가 필요합니다. 일반 Bearer API의 Authorize 사용법은 같습니다.
+- 프론트와 백엔드를 함께 업데이트하세요. V4는 세션 테이블, PostgreSQL용 V5는 RLS와 접근 제한을 추가합니다. 기존 세션 ID 없는 JWT는 거부되므로 업데이트 후 한 번 다시 로그인합니다. 실제 DB 마이그레이션은 백엔드를 시작할 때 실행됩니다.
 
 ## Railway 배포
 

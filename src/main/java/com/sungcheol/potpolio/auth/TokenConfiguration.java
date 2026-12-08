@@ -39,13 +39,14 @@ public class TokenConfiguration {
 
     @Bean
     @Primary
-    JwtDecoder accessTokenDecoder(SecretKey key, AuthProperties properties) {
+    JwtDecoder accessTokenDecoder(SecretKey key, AuthProperties properties, LoginSessions sessions) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 new JwtTimestampValidator(Duration.ZERO), new JwtIssuerValidator(properties.issuer()),
                 claims -> valid(claims.getExpiresAt() != null && claims.getSubject() != null
                         && !claims.getSubject().isBlank() && claims.getAudience().contains(AUDIENCE)
-                        && "access".equals(claims.getClaimAsString("token_use")))));
+                        && "access".equals(claims.getClaimAsString("token_use"))
+                        && sessions.active(claims.getClaimAsString("sid"), claims.getSubject()))));
         return decoder;
     }
 

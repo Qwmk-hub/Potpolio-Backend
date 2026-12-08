@@ -44,7 +44,7 @@ class AuthIntegrationTest {
         when(googleDecoder.decode("valid-google-token")).thenReturn(Jwt.withTokenValue("google")
                 .header("alg", "RS256").subject("google-user-123")
                 .claim("email", "tester@example.com").claim("name", "Tester").build());
-        var response = mvc.perform(post("/api/auth/google").contentType(MediaType.APPLICATION_JSON)
+        var response = mvc.perform(post("/api/auth/google").header("Origin", "http://localhost:5173").header("X-Session-Request", "true").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"credential\":\"valid-google-token\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.user.id").value("google-user-123"))
@@ -79,7 +79,7 @@ class AuthIntegrationTest {
 
     @Test void rejectsInvalidGoogleTokenWithoutLeakingDetails() throws Exception {
         when(googleDecoder.decode("bad-token")).thenThrow(new BadJwtException("private verification details"));
-        mvc.perform(post("/api/auth/google").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/auth/google").header("Origin", "http://localhost:5173").header("X-Session-Request", "true").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"credential\":\"bad-token\"}"))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_GOOGLE_TOKEN"))
                 .andExpect(jsonPath("$.message").value("Google authentication failed"));
@@ -87,7 +87,7 @@ class AuthIntegrationTest {
 
     @Test void rejectsMissingBlankOversizedAndMalformedCredential() throws Exception {
         for (String body : List.of("{}", "{\"credential\":\" \"}", "{", "{\"credential\":\"" + "x".repeat(8193) + "\"}")) {
-            mvc.perform(post("/api/auth/google").contentType(MediaType.APPLICATION_JSON).content(body))
+            mvc.perform(post("/api/auth/google").header("Origin", "http://localhost:5173").header("X-Session-Request", "true").contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest());
         }
         verifyNoInteractions(googleDecoder);
@@ -98,7 +98,7 @@ class AuthIntegrationTest {
                         .header("Access-Control-Request-Method", "POST")
                         .header("Access-Control-Request-Headers", "content-type"))
                 .andExpect(status().isOk()).andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"))
-                .andExpect(header().doesNotExist("Access-Control-Allow-Credentials"));
+                .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
         mvc.perform(options("/api/auth/google").header("Origin", "https://evil.example")
                         .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isForbidden()).andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
